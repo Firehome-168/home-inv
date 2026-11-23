@@ -425,6 +425,23 @@ table.grid{width:auto;border-collapse:separate;border-spacing:0;font-size:14px}
         <button class="btn" id="btnShopAdd">新增</button>
       </div>
     </div>
+    <div class="card" id="prnCard" hidden>
+      <h2>發票機 (桌機)</h2>
+      <p class="small muted">狀態：<span id="prnState"></span></p>
+      <label class="row" style="color:var(--ink);margin-top:8px"><input id="prnAuto" type="checkbox" style="width:22px;min-height:22px"> 收銀結帳後自動列印</label>
+      <label class="row" style="color:var(--ink);margin-top:8px"><input id="prnDrawer" type="checkbox" style="width:22px;min-height:22px"> 列印時開錢櫃</label>
+      <div class="two"><div><label>傳輸速率</label><select id="prnBaud"><option>9600</option><option>19200</option><option>38400</option><option>4800</option><option>2400</option></select></div>
+        <div><label>收銀員</label><input id="prnClerk" data-ime="zh" placeholder="空白 = 不印"></div></div>
+      <label>表頭 (一行一項：店名、統編、地址、電話；每行最多 12 個中文字)</label>
+      <textarea id="prnHead" data-ime="zh" style="min-height:90px"></textarea>
+      <div class="btnrow" style="margin-top:10px">
+        <button class="btn ghost" id="prnPick">選擇 COM 埠</button>
+        <button class="btn ghost" id="prnTest">測試列印</button>
+        <button class="btn ghost" id="prnBox">開錢櫃</button>
+        <button class="btn ghost" id="prnOff">停用</button>
+      </div>
+      <p class="small muted">用桌機 Chrome 或 Edge 開啟本網址，發票機接 COM 埠 (或 USB 轉 COM)，按「選擇 COM 埠」選一次就會記住。格式同收銀機 FWECR：每行 24 字元、品項 12 行換頁裁切。手機、iPad、Safari 不支援，不會顯示這一區。</p>
+    </div>
     <div class="card">
       <h2>顯示</h2>
       <select id="themeSel">
@@ -443,7 +460,7 @@ table.grid{width:auto;border-collapse:separate;border-spacing:0;font-size:14px}
       <h2>清除資料</h2>
       <button class="btn danger" id="btnWipe">清除全部資料</button>
     </div>
-    <p class="small muted" style="text-align:center"><span id="verName">家用進銷存</span> v3.6.7</p>
+    <p class="small muted" style="text-align:center"><span id="verName">家用進銷存</span> v3.6.8</p>
   </section>
 </main>
 
@@ -1466,6 +1483,7 @@ function txnForm(type, txnId, itemId, toName) {
     <label>備註</label><input id="t-note" data-ime="zh" value="${esc(t.note)}">
     <div class="btnrow" style="margin-top:14px">
       ${txnId ? '<button class="btn danger" id="t-del">刪除</button>' : ''}
+      ${txnId && isSale && t.ord && prnOK() && prnCfg().on ? '<button class="btn ghost" id="t-prn">補印收據</button>' : ''}
       <button class="btn ghost" id="t-cancel">取消</button><button class="btn ${isIn ? '' : isSale ? 'sale' : 'out'}" id="t-ok">儲存</button></div>`);
 
   const info = () => {
@@ -1531,6 +1549,7 @@ function txnForm(type, txnId, itemId, toName) {
   }
   document.addEventListener('click', function off(e) { if (!e.target.closest('.picker')) { const p = $('#t-pick'); if (p) p.classList.remove('on'); else document.removeEventListener('click', off); } });
   $('#t-cancel').onclick = closeSheet;
+  if ($('#t-prn')) $('#t-prn').onclick = () => { const r = prnFromOrd(t.ord); if (r) prnReceipt(r); };   // 整張收銀單補印
   info();
   $('#t-ok').onclick = async () => {
     if (!cur) { toast('請選擇物品'); return; }
@@ -1841,9 +1860,164 @@ async function posCheckout() {
     if (!it.sp && l.price > 0) { it.sp = l.price; await DB.put('items', it); }   // 第一次賣出的單價當售價
   }
   const oid = P.orderId, fee = oid ? P.fee || 0 : 0;
+  const rcpt = { no: ord, date: P.date, cust: c ? (c.code || c.name) : '', fee, total: tot + fee, note: P.note.trim(),
+    lines: lines.map(l => ({ name: itemById(l.id).name, qty: l.qty, price: l.price, rule: l.rule || '', amount: Math.round(l.qty * l.price * 100) / 100 })) };
   if (oid) await orderPaid(oid, fee, tot, P.acctId, P.date); else await setMeta('lastAcct', P.acctId);   // 訂單依付款方式選帳戶 , 不改「上次帳戶」
   P = null; closeSheet(); toast(`結帳完成 ${lines.length} 項 $${fmt(tot + fee)}${fee ? ' (含運費)' : ''}`); render();
   if (oid) orderDetail(oid);
+  if (prnOK() && prnCfg().on && prnCfg().auto) prnReceipt(rcpt);   // 桌機發票機 : 結帳後自動列印
+}
+
+/* ========== 發票機 (桌機 Chrome / Edge 的 Web Serial) : 指令同 FWECR.exe ==========
+   每行 ESC ESC "PB1" + BIG5 文字 + CR ; 裁切 ESC ESC "VB" CR ; 結束 ESC ESC "FM;T24;" CR ; 錢櫃 ESC ESC "G" CR
+   9600,N,8,1 , DTR/RTS on ; 每行 24 位元組 (中文 2) , 品項 12 行換頁 (同 FWECR) ; 設定存在這台電腦 (localStorage) */
+const PRN_KEY = 'ecrPrn';
+const PRN_DEF = { on: false, auto: true, drawer: false, baud: 9600, head: '', clerk: '' };
+function prnCfg() { try { return Object.assign({}, PRN_DEF, JSON.parse(localStorage.getItem(PRN_KEY) || '{}')); } catch { return Object.assign({}, PRN_DEF); } }
+function prnSave(c) { try { localStorage.setItem(PRN_KEY, JSON.stringify(c)); } catch {} }
+const prnOK = () => !!(navigator.serial && window.isSecureContext);
+let B5 = null;
+function b5map() {   // Unicode -> BIG5 : 由瀏覽器內建 big5 解碼表反查 (先標準 Big5 區 A1~F9 , 再擴充區)
+  if (B5) return B5;
+  B5 = new Map(); const dec = new TextDecoder('big5'), tr = [], leads = [];
+  for (let t = 0x40; t <= 0x7E; t++) tr.push(t);
+  for (let t = 0xA1; t <= 0xFE; t++) tr.push(t);
+  for (let l = 0xA1; l <= 0xF9; l++) leads.push(l);
+  for (let l = 0x81; l <= 0xA0; l++) leads.push(l);
+  for (let l = 0xFA; l <= 0xFE; l++) leads.push(l);
+  for (const l of leads) for (const t of tr) {
+    const s = dec.decode(new Uint8Array([l, t]));
+    if (s.length === 1 && s !== '�' && !B5.has(s)) B5.set(s, [l, t]);
+  }
+  return B5;
+}
+function b5bytes(s) {
+  const m = b5map(), out = [];
+  for (const ch of String(s)) {
+    const c = ch.codePointAt(0);
+    if (c < 0x80) { out.push(c); continue; }
+    const b = m.get(ch), n = ch.normalize('NFKC');
+    if (b) out.push(b[0], b[1]);
+    else if (n.length === 1 && n.charCodeAt(0) < 0x80) out.push(n.charCodeAt(0));   // 全形英數 -> 半形
+    else if (m.get(n)) out.push(...m.get(n));
+    else out.push(0x3F);   // 印不出來的字印 ?
+  }
+  return out;
+}
+const b5w = ch => ch.codePointAt(0) < 0x80 ? 1 : 2;
+const b5len = s => [...String(s)].reduce((n, ch) => n + b5w(ch), 0);
+function b5left(s, n) { let r = '', w = 0; for (const ch of String(s)) { const k = b5w(ch); if (w + k > n) break; r += ch; w += k; } return r; }
+const b5padR = (s, n) => { s = b5left(s, n); return s + ' '.repeat(n - b5len(s)); };
+const b5padL = (s, n) => { s = b5left(s, n); return ' '.repeat(n - b5len(s)) + s; };
+const b5padC = (s, n, ch) => { const k = Math.max(0, n - b5len(s)), l = Math.floor(k / 2); return ch.repeat(l) + s + ch.repeat(k - l); };
+const prnN = n => String(Math.round((n || 0) * 100) / 100);
+/* 收據內容 , 傳回每張 (頁) 的行陣列 : 表頭 / 品項 (品名14 + $金額8 , 數量≠1 或有優惠另印 數量X單價) / 小計 合計 */
+function prnPages(r) {
+  const c = prnCfg(), W = 24, dash = '-'.repeat(W), MAX = 12, p2 = n => String(n).padStart(2, '0'), now = new Date();
+  const tm = p2(now.getHours()) + ':' + p2(now.getMinutes()) + ':' + p2(now.getSeconds());
+  const head = () => {
+    const a = (c.head || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(s => b5left(s, W));
+    a.push('交易序號: ' + r.no, roc(r.date) + ' ' + tm);
+    let used = 0;
+    if (r.cust) { a.push(b5left('會員: ' + r.cust, W)); used++; }
+    a.push(dash);
+    return { a, used };
+  };
+  const pages = []; let h = head(), cur = h.a, n = h.used, sub = 0, pg = 1;
+  for (const l of r.lines) {
+    const need = l.qty !== 1 || l.rule ? 2 : 1;
+    if (n + need > MAX) {   // 超過 12 行換頁 : 頁次 + 本頁小計 + 裁切
+      cur.push(b5padC(' PAGE ' + pg + ' ', W, '-'), '小    計:' + b5padL('$' + prnN(sub), 14));
+      pages.push(cur); pg++; sub = 0; h = head(); cur = h.a; n = h.used;
+    }
+    cur.push(b5padR(l.name, 14) + b5padL('$' + prnN(l.amount), 8));
+    if (need === 2) cur.push(b5left('  ' + prnN(l.qty) + 'X' + prnN(l.price) + (l.rule ? ' ' + l.rule : ''), W));
+    n += need; sub += l.amount;
+  }
+  cur.push(pg > 1 ? b5padC(' PAGE ' + pg + ' ', W, '-') : dash);
+  cur.push('小    計:' + b5padL('$' + prnN(sub), 14));
+  if (r.fee) cur.push('運    費:' + b5padL('$' + prnN(r.fee), 14));
+  cur.push('合    計:' + b5padL('$' + prnN(r.total), 14));
+  cur.push(dash);
+  if (r.note) cur.push(b5left('備註: ' + r.note, W));
+  if (c.clerk) cur.push(b5left('收銀員: ' + c.clerk, W));
+  pages.push(cur);
+  return pages;
+}
+function prnBytes(pages, drawer) {
+  const out = [], E2 = [27, 27];
+  if (drawer) out.push(...E2, 0x47, 13);   // G 開錢櫃 (同 FWECR 先開抽屜)
+  for (const pg of pages) {
+    for (const ln of pg) out.push(...E2, 0x50, 0x42, 0x31, ...b5bytes(ln), 13);   // PB1
+    out.push(...E2, 0x56, 0x42, 13);   // VB 裁切
+  }
+  if (pages.length) out.push(...E2, ...b5bytes('FM;T24;'), 13);
+  return out;
+}
+async function prnPort(ask) {
+  if (!prnOK()) throw new Error('這個瀏覽器不支援發票機 (請用桌機 Chrome 或 Edge)');
+  if (!ask) { const ps = await navigator.serial.getPorts(); if (ps.length) return ps[ps.length - 1]; }
+  return navigator.serial.requestPort();
+}
+let prnBusy = false;
+async function prnSend(bytes) {
+  if (prnBusy) throw new Error('發票機還在列印上一張');
+  prnBusy = true;
+  try {
+    const port = await prnPort(false), c = prnCfg();
+    await port.open({ baudRate: Number(c.baud) || 9600, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none' });
+    try {
+      try { await port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch {}
+      const w = port.writable.getWriter();
+      try { await w.write(new Uint8Array(bytes)); } finally { w.releaseLock(); }
+      await new Promise(res => setTimeout(res, Math.ceil(bytes.length * 11000 / (Number(c.baud) || 9600)) + 300));   // 等送完再關埠 (同 FWECR COM_DRAIN)
+    } finally { await port.close().catch(() => {}); }
+  } finally { prnBusy = false; }
+}
+async function prnReceipt(r) {
+  try { await prnSend(prnBytes(prnPages(r), prnCfg().drawer)); toast('收據已送到發票機'); }
+  catch (e) {
+    if (e && e.name === 'NotFoundError') return;   // 沒選 COM 埠
+    alert('發票機列印失敗：' + (e && e.message || e) + '\n請到「設定 → 發票機」測試，或在銷售紀錄按「補印收據」。');
+  }
+}
+/* 同一張收銀單 (ord 相同) 的銷售紀錄 -> 收據 , 補印用 */
+function prnFromOrd(ord) {
+  const ts = S.txns.filter(x => x.type === 'sale' && x.ord === ord).sort((a, b) => a.id - b.id);
+  if (!ts.length) return null;
+  const c = ts[0].custId ? custById(ts[0].custId) : null;
+  const lines = ts.map(t => ({ name: (itemById(t.itemId) || {}).name || '?', qty: t.qty, price: t.price, rule: t.rule || '', amount: t.amount || 0 }));
+  return { no: ord, date: ts[0].date, cust: c ? (c.code || c.name) : (ts[0].to || ''), fee: 0, note: ts[0].note || '',
+    total: lines.reduce((s, l) => s + l.amount, 0), lines };
+}
+function prnRender() {
+  const box = $('#prnCard'); if (!box) return;
+  box.hidden = !prnOK();
+  if (!prnOK()) return;
+  const c = prnCfg();
+  $('#prnState').textContent = c.on ? '已啟用' : '尚未選擇 COM 埠';
+  $('#prnAuto').checked = !!c.auto; $('#prnDrawer').checked = !!c.drawer;
+  $('#prnBaud').value = String(c.baud || 9600); $('#prnHead').value = c.head || ''; $('#prnClerk').value = c.clerk || '';
+}
+function prnKeep() {
+  const c = prnCfg();
+  Object.assign(c, { auto: $('#prnAuto').checked, drawer: $('#prnDrawer').checked, baud: Number($('#prnBaud').value) || 9600, head: $('#prnHead').value, clerk: $('#prnClerk').value.trim() });
+  prnSave(c);
+}
+if ($('#prnCard')) {
+  ['prnAuto', 'prnDrawer', 'prnBaud'].forEach(id => $('#' + id).onchange = prnKeep);
+  ['prnHead', 'prnClerk'].forEach(id => $('#' + id).oninput = prnKeep);
+  $('#prnPick').onclick = async () => {
+    try {
+      const np = await prnPort(true);
+      for (const p of await navigator.serial.getPorts()) if (p !== np && p.forget) await p.forget().catch(() => {});   // 只留最後選的埠
+      const c = prnCfg(); c.on = true; prnSave(c); prnRender(); toast('已選擇發票機的 COM 埠');
+    } catch (e) { if (!e || e.name !== 'NotFoundError') alert('選擇 COM 埠失敗：' + (e && e.message || e)); }
+  };
+  $('#prnTest').onclick = () => prnReceipt({ no: 'TEST', date: today(), cust: '', fee: 0, note: '', total: 125,
+    lines: [{ name: '測試品項 一', qty: 1, price: 100, rule: '', amount: 100 }, { name: '測試品項 二', qty: 2, price: 12.5, rule: '', amount: 25 }] });
+  $('#prnBox').onclick = async () => { try { await prnSend([27, 27, 0x47, 13]); } catch (e) { if (!e || e.name !== 'NotFoundError') alert('開錢櫃失敗：' + (e && e.message || e)); } };
+  $('#prnOff').onclick = () => { const c = prnCfg(); c.on = false; prnSave(c); prnRender(); toast('已停用發票機'); };
 }
 
 /* ========== 會員訂單 : 型錄網頁產生的訂單文字 -> 收銀 ========== */
@@ -2556,6 +2730,7 @@ function renderSet() {
     <button class="iconbtn" data-shop-ren="${s.id}" aria-label="改名">✎</button><button class="iconbtn" data-shop-del="${s.id}" aria-label="刪除">✕</button></li>`).join('') || '<li class="empty">購入時輸入店家會自動加入</li>';
   $('#themeSel').value = S.meta.theme || '';
   $('#appNameIn').value = S.meta.appName || '';
+  prnRender();
   renderCloud();
   if (navigator.storage && navigator.storage.persisted)
     navigator.storage.persisted().then(p => { $('#storeInfo').textContent = p ? '資料已設為永久保存。' : '瀏覽器尚未保證永久保存，安裝到主畫面後較不會被清除。'; });
