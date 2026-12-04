@@ -272,6 +272,7 @@ table.grid{width:auto;border-collapse:separate;border-spacing:0;font-size:14px}
       </div>
     </div>
     <div class="card" id="wx"></div>
+    <div class="card" id="mkt" hidden></div>
     <div class="card">
       <h2 id="homeMonth">本月支出</h2>
       <div class="big" id="homeTotal">0</div>
@@ -460,7 +461,7 @@ table.grid{width:auto;border-collapse:separate;border-spacing:0;font-size:14px}
       <h2>清除資料</h2>
       <button class="btn danger" id="btnWipe">清除全部資料</button>
     </div>
-    <p class="small muted" style="text-align:center"><span id="verName">家用進銷存</span> v3.6.8</p>
+    <p class="small muted" style="text-align:center"><span id="verName">家用進銷存</span> v3.6.9</p>
   </section>
 </main>
 
@@ -1266,7 +1267,51 @@ function render() {
 }
 
 /* ========== 首頁 ========== */
+/* 首頁行銷連結 : 預設是［你會紅］果園 商品型錄 ; meta.homeLink = 'off' 清空 , {t,u} 自建網址
+   別人安裝後把 APP 改了名稱 (不含「你會紅」) , 點連結或改名時提示可清空或自建網址 */
+const MKT_DEF = { t: '［你會紅］果園 商品型錄', u: 'https://firehome-168.github.io/home-inv/catalog.html' };
+function mktLink() { const m = S.meta.homeLink; return m === 'off' ? null : (m && m.u ? m : MKT_DEF); }
+const mktRenamed = () => !!S.meta.appName && !/你會紅/.test(S.meta.appName);
+const mktOpen = u => window.open(u, '_blank', 'noopener');
+function renderMkt() {
+  const b = $('#mkt'), l = mktLink(); b.hidden = !l; if (!l) { b.innerHTML = ''; return; }
+  b.innerHTML = `<div class="row"><a href="#" id="mkt-go" class="grow" style="font-weight:700;font-size:17px">🛒 ${esc(l.t)} ›</a>
+    <button class="btn ghost" id="mkt-set" style="flex:0 0 auto;padding:4px 12px;font-size:14px">設定</button></div>
+    <div class="small muted" style="margin-top:4px">${l === MKT_DEF ? '新鮮水果，看商品照片、價格，線上訂購' : esc(l.u)}</div>`;
+  $('#mkt-go').onclick = e => { e.preventDefault(); mktGo(); };
+  $('#mkt-set').onclick = () => mktForm(mktRenamed());
+}
+function mktGo() {
+  const l = mktLink(); if (!l) return;
+  if (l !== MKT_DEF) return mktOpen(l.u);
+  if (mktRenamed()) return mktForm(true);
+  if (confirm(`即將前往「［你會紅］果園」商品型錄\n可看商品照片、價格，線上填寫訂單。`)) mktOpen(l.u);
+}
+function mktForm(renamed) {
+  const m = S.meta.homeLink, cur = m && m.u ? m : null, base = siteBase();
+  const own = base && base + 'catalog.html' !== MKT_DEF.u ? base + 'catalog.html' : '';
+  const t0 = cur ? cur.t : (S.meta.catTitle ? S.meta.catTitle + ' 商品型錄' : appName() + ' 商品型錄');
+  openSheet(`<h3>首頁行銷連結</h3>
+    ${renamed && !cur ? `<p class="small">你已把 APP 名稱改為「${esc(appName())}」。首頁目前是「［你會紅］果園」的商品型錄連結，可以<b>清空</b>不顯示，或<b>自建網址</b>換成你自己的型錄。</p>` : ''}
+    <p class="small muted">目前：${m === 'off' ? '已清空 (首頁不顯示)' : cur ? esc(cur.t) + '<br>' + esc(cur.u) : '［你會紅］果園 商品型錄 (預設)'}</p>
+    <div class="btnrow">${m !== 'off' ? '<button class="btn ghost" id="mk-go">前往目前連結</button>' : ''}<button class="btn out" id="mk-off">清空</button></div>
+    <h3 style="margin-top:18px">自建網址</h3>
+    <label>連結名稱</label><input id="mk-t" data-ime="zh" maxlength="30" value="${esc(t0)}">
+    <label>網址 (https://…)</label><input id="mk-u" data-ime="en" autocapitalize="off" placeholder="https://…/catalog.html" value="${esc(cur ? cur.u : own)}">
+    <div class="small muted">自己的型錄做法：設定 > 商品型錄網頁，下載 catalog.html 上傳到你的 GitHub Pages，網址貼在這裡。</div>
+    <div class="btnrow" style="margin-top:12px"><button class="btn sale" id="mk-save">儲存自建網址</button>${m ? '<button class="btn ghost" id="mk-def">恢復預設</button>' : ''}</div>`);
+  const done = async (v, msg) => { await setMeta('homeLink', v); closeSheet(); renderMkt(); toast(msg); };
+  if ($('#mk-go')) $('#mk-go').onclick = () => { const l = mktLink(); if (l) mktOpen(l.u); };
+  $('#mk-off').onclick = () => done('off', '已清空首頁連結');
+  $('#mk-save').onclick = () => {
+    const t = $('#mk-t').value.trim(), u = $('#mk-u').value.trim();
+    if (!/^https?:\/\/\S+\.\S+/.test(u)) return toast('請輸入正確網址 (https:// 開頭)');
+    done({ t: t || u, u }, '已儲存自建網址');
+  };
+  if ($('#mk-def')) $('#mk-def').onclick = () => done(null, '已恢復［你會紅］果園連結');
+}
 function renderHome() {
+  renderMkt();
   const ym = today().slice(0, 7);
   const byDept = DEPTS.map(() => 0); let tot = 0;
   for (const t of S.txns) if (t.type === 'in' && t.date.startsWith(ym)) {
@@ -2828,6 +2873,7 @@ $('#cloudDot').onclick = $('#cloudPend').onclick = $('#famTag').onclick = () => 
 $('#btnShareApp').onclick = () => siteBase() ? shareText(appShareText()) : toast('請從網站開啟 APP 才能分享網址');
 $('#btnAppName').onclick = async () => {
   await setMeta('appName', $('#appNameIn').value.trim()); applyAppName(); toast('已儲存 APP 名稱');
+  if (mktRenamed() && !S.meta.homeLink) mktForm(true);   // 改了名稱 : 提示首頁行銷連結可清空或自建網址
 };
 $('#themeSel').onchange = async () => { await setMeta('theme', $('#themeSel').value); applyTheme(); };
 function applyTheme() { const t = S.meta.theme; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
