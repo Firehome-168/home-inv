@@ -9,6 +9,7 @@
 - manifest.json：APP 名稱與圖示設定
 - sw.js：離線快取
 - icon-192.png、icon-512.png、icon-maskable-512.png、apple-touch-icon.png：圖示
+- line-qr.png：設定頁「聯絡我們」的 LINE 加入好友 QR Code
 
 ## 放上 GitHub Pages
 
@@ -28,6 +29,11 @@
 
 把改好的檔案再上傳到同一個 repository 覆蓋即可；手機下次有網路開啟時會自動換成新版。
 改版時請把 sw.js 第一行附近的 `homeinv-v1` 改成 `homeinv-v2`（依序遞增）。
+
+## 聯絡我們 (v3.7.1 起)
+- 「設定」頁最下方 (版本號上面) 有「聯絡我們」：聯絡人 劉維、電話 0932-330015、E-mail mj.light168@gmail.com，以及 LINE 加入好友 QR Code (line-qr.png)。
+- 手機上點電話號碼可直接撥號，點 E-mail 可直接寫信。
+- 要換聯絡資料：改 index.html 裡「聯絡我們」那張卡片；換 LINE QR Code 就用同檔名覆蓋 line-qr.png。改完記得把 sw.js 的 homeinv-vNN 加 1。
 
 ## 條碼 EAN-8 與條碼列印 (v3.7 起)
 - 物品的條碼採 EAN-8：輸入 1~7 位數字，離開欄位或儲存時自動左補 0 並加上檢查碼 (例 123 → 00001236)；直接輸入 8 位數時若檢查碼錯誤，自動以前 7 位重算更正 (例 16801001 → 16801004) 並提示。掃描的市售條碼 (EAN-13 等) 與含英文字母的編號照原樣保存。從 Excel 匯入物品也套用同樣規則。
