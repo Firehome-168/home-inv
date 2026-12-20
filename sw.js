@@ -1,6 +1,6 @@
 // 家用進銷存 service worker : 離線可用 (程式檔快取 , 資料在 IndexedDB 不經過這裡)
-const CACHE = 'homeinv-v57';
-const FILES = ['./', './index.html', './manifest.json', './firebase-config.js', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
+const CACHE = 'homeinv-v58';
+const FILES = ['./', './index.html', './manifest.json', './firebase-config.js', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './line-qr.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
