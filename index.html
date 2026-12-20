@@ -1459,13 +1459,12 @@ function itemForm(id, preset, done) {
     $$('#f-dept .chip').forEach((x, i) => { const on = x.dataset.d === dept; x.classList.toggle('on', on); x.style.background = on ? DCOL[i] : ''; x.style.borderColor = on ? DCOL[i] : ''; });
   };
   $('#f-scan').onclick = () => scan(code => { $('#f-bar').value = code; });
-  $('#f-bar').onblur = () => { const r = normBarcode($('#f-bar').value); $('#f-bar').value = r.code; if (r.err) toast(r.err, 3500); };
+  $('#f-bar').onblur = () => { const r = normBarcode($('#f-bar').value); $('#f-bar').value = r.code; if (r.msg && r.code !== $('#f-bar').dataset.last) toast(r.msg, 3500); $('#f-bar').dataset.last = r.code; };
   $('#f-cancel').onclick = closeSheet;
   $('#f-ok').onclick = async () => {
     const name = $('#f-name').value.trim();
     if (!name) { toast('請輸入品名'); return; }
     const nb = normBarcode($('#f-bar').value), bar = nb.code;
-    if (nb.err) { toast(nb.err, 3500); return; }
     $('#f-bar').value = bar;
     if (bar && S.items.some(x => x.barcode === bar && x.id !== id)) { toast('這個條碼已經用在其他物品'); return; }
     const rec = Object.assign(id ? { ...it } : {}, { name, dept, cat: $('#f-cat').value.trim(), unit: $('#f-unit').value.trim(),
@@ -3132,7 +3131,7 @@ function normBarcode(v) {
   v = String(v || '').trim();
   if (!/^\d+$/.test(v)) return { code: v };
   if (v.length <= 7) { const d = v.padStart(7, '0'); return { code: d + ean8Check(d) }; }
-  if (v.length === 8 && ean8Check(v.slice(0, 7)) !== v[7]) return { code: v, err: `EAN-8 檢查碼錯誤：${v.slice(0, 7)} 的檢查碼應為 ${ean8Check(v.slice(0, 7))}` };
+  if (v.length === 8 && ean8Check(v.slice(0, 7)) !== v[7]) { const c = v.slice(0, 7) + ean8Check(v.slice(0, 7)); return { code: c, msg: `檢查碼已更正：${v} → ${c}` }; }
   return { code: v };
 }
 const isEan8 = v => /^\d{8}$/.test(v || '') && ean8Check(v.slice(0, 7)) === v[7];
@@ -3149,7 +3148,7 @@ function ean8Svg(c, wmm, hmm) {   // 左右各留 7 模組靜區 , 護線加長 
 }
 const LBL_DEF = { cols: 4, rows: 10, m: 10, name: true, price: true };
 function lblGeo(o) {   // 每格尺寸 (mm) , 略減 0.1mm 避免瀏覽器進位多出空白頁
-  const cw = Math.floor((210 - 2 * o.m) / o.cols * 10) / 10 - 0.1, ch = Math.floor((297 - 2 * o.m) / o.rows * 10) / 10 - 0.1;
+  const cw = +(Math.floor((210 - 2 * o.m) / o.cols * 10) / 10 - 0.1).toFixed(1), ch = +(Math.floor((297 - 2 * o.m) / o.rows * 10) / 10 - 0.1).toFixed(1);
   const lines = (o.name ? 1 : 0) + (o.price ? 1 : 0), bw = Math.min(cw - 2, 45), bh = Math.min(ch - 2 - lines * 3.8, bw * 0.7);
   return { cw, ch, bw: Math.round(bw * 10) / 10, bh: Math.round(bh * 10) / 10 };
 }
@@ -3163,7 +3162,7 @@ function lblHtml(cells, o) {
 }
 function lblForm() {
   const o = Object.assign({}, LBL_DEF, S.meta.lbl || {}), qty = {};
-  const ok = S.items.filter(it => isEan8(it.barcode)), fix = S.items.filter(it => /^\d{1,7}$/.test(String(it.barcode || '').trim()));
+  const ok = S.items.filter(it => isEan8(it.barcode)), fix = S.items.filter(it => { const b = String(it.barcode || '').trim(); return /^\d{1,8}$/.test(b) && !isEan8(b); });
   const none = S.items.length - ok.length - fix.length;
   openSheet(`<h3>條碼列印 (EAN-8 · A4)</h3>
     <div class="two"><div><label>每列格數 X (橫)</label><input id="l-cols" type="number" inputmode="numeric" min="1" max="10" value="${o.cols}"></div>
@@ -3173,10 +3172,11 @@ function lblForm() {
     <div class="small muted" id="l-geo"></div>
     <label class="row" style="color:var(--ink);margin-top:8px"><input id="l-name" type="checkbox" style="width:22px;min-height:22px" ${o.name ? 'checked' : ''}> 印品名</label>
     <label class="row" style="color:var(--ink)"><input id="l-price" type="checkbox" style="width:22px;min-height:22px" ${o.price ? 'checked' : ''}> 印售價</label>
-    ${fix.length ? `<div class="card" style="margin:8px 0;padding:8px"><div class="small">有 ${fix.length} 項條碼不足 8 碼 (例：${esc(fix[0].name)} ${esc(fix[0].barcode)} → ${normBarcode(fix[0].barcode).code})，轉成 EAN-8 後才能列印。</div><button class="btn ghost" id="l-fix" type="button" style="width:100%;margin-top:6px">轉換 ${fix.length} 項為 EAN-8</button></div>` : ''}
+    ${fix.length ? `<div class="card" style="margin:8px 0;padding:8px"><div class="small">有 ${fix.length} 項條碼不足 8 碼或檢查碼錯誤 (例：${esc(fix[0].name)} ${esc(fix[0].barcode)} → ${normBarcode(fix[0].barcode).code})，轉成 EAN-8 後才能列印。</div><button class="btn ghost" id="l-fix" type="button" style="width:100%;margin-top:6px">轉換 ${fix.length} 項為 EAN-8</button></div>` : ''}
     <div class="row" style="margin-top:8px"><input id="l-q" data-ime="zh" type="search" class="grow" placeholder="搜尋品名或條碼"><button class="btn ghost" id="l-all" type="button">全部各 1 張</button><button class="btn ghost" id="l-clr" type="button">清除</button></div>
+    <div class="row small muted" style="margin-top:6px"><span class="grow">物品 / 條碼</span><span style="width:64px;text-align:center">張數</span></div>
     <ul class="list" id="l-list" style="max-height:38vh;overflow:auto"></ul>
-    <div class="small muted">${none > 0 ? `另有 ${none} 項沒有 EAN-8 條碼 (空白或市售 EAN-13 等)，不在清單中。` : ''}</div>
+    <div class="small muted">${none > 0 ? `有 ${none} 項條碼不是有效的 EAN-8 (空白、檢查碼錯誤或市售 EAN-13)，在清單中以灰色顯示，不能列印。` : ''}</div>
     <div class="btnrow" style="margin-top:12px"><button class="btn ghost" id="l-cancel">取消</button><button class="btn" id="l-ok">列印</button></div>`);
   const rd = () => {
     o.cols = Math.min(10, Math.max(1, Math.round(Number($('#l-cols').value) || 1))); o.rows = Math.min(40, Math.max(1, Math.round(Number($('#l-rows').value) || 1)));
@@ -3186,9 +3186,13 @@ function lblForm() {
   const geo = () => { rd(); const g = lblGeo(o); $('#l-geo').textContent = `每格 ${g.cw} × ${g.ch} mm · 每頁 ${o.cols * o.rows} 張 · 已選 ${total()} 張` + (g.bh < 8 ? ' · 格子太小，條碼可能掃不到' : ''); };
   const list = () => {
     const q = $('#l-q').value.trim().toLowerCase();
-    const arr = ok.filter(it => !q || it.name.toLowerCase().includes(q) || barEq(it.barcode, q));
-    $('#l-list').innerHTML = arr.map(it => `<li class="row" style="gap:8px"><span class="grow">${esc(it.name)}<br><span class="small muted">${it.barcode}${it.sp ? ' · $' + fmt(it.sp) : ''}</span></span>
-      <input type="number" inputmode="numeric" min="0" data-id="${it.id}" value="${qty[it.id] || ''}" placeholder="0" style="width:64px"></li>`).join('') || '<li class="empty">沒有可列印的物品</li>';
+    const why = it => { const b = String(it.barcode || '').trim(); if (!b) return '沒有條碼'; if (/^\d{1,7}$/.test(b)) return `不足 8 碼，轉換後為 ${normBarcode(b).code}`;
+      if (/^\d{8}$/.test(b)) return `檢查碼錯誤，轉換後為 ${normBarcode(b).code}`; return '不是 EAN-8 (市售條碼)'; };
+    const arr = S.items.filter(it => !q || it.name.toLowerCase().includes(q) || barEq(it.barcode, q) || String(it.barcode || '').includes(q));
+    $('#l-list').innerHTML = arr.map(it => isEan8(it.barcode)
+      ? `<li class="row" style="gap:8px"><span class="grow">${esc(it.name)}<br><span class="small muted">${it.barcode}${it.sp ? ' · $' + fmt(it.sp) : ''}</span></span>
+      <input type="number" inputmode="numeric" min="0" data-id="${it.id}" value="${qty[it.id] || ''}" placeholder="張數" style="width:64px"></li>`
+      : `<li class="row" style="gap:8px;opacity:.55"><span class="grow">${esc(it.name)}<br><span class="small muted">${esc(it.barcode || '')} · ${why(it)}</span></span><span class="small muted" style="width:64px;text-align:center">—</span></li>`).join('') || '<li class="empty">找不到符合的物品</li>';
   };
   geo(); list();
   ['#l-cols', '#l-rows', '#l-m', '#l-name', '#l-price'].forEach(s => { $(s).oninput = geo; $(s).onchange = geo; });
