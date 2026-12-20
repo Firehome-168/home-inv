@@ -210,6 +210,12 @@ th{color:var(--muted);font-weight:600;text-align:left}
   #printArea tr{break-inside:avoid}
   #printArea td.n{text-align:right;white-space:nowrap}
   #printArea .ft{margin-top:8pt;color:#555;font-size:8pt}
+  #printArea .lblpage{display:grid;break-after:page;page-break-after:always}
+  #printArea .lblpage:last-child{break-after:auto;page-break-after:auto}
+  #printArea .lbl{overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;box-sizing:border-box;padding:1mm}
+  #printArea .lbl svg{display:block;max-width:100%}
+  #printArea .lbl .ln{font-size:8pt;line-height:1.2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #printArea .lbl .lp{font-size:9pt;font-weight:700}
 }
 .gridwrap{overflow:auto;max-height:58vh;border:1px solid var(--line);border-radius:8px;background:var(--card)}
 table.grid{width:auto;border-collapse:separate;border-spacing:0;font-size:14px}
@@ -300,7 +306,7 @@ table.grid{width:auto;border-collapse:separate;border-spacing:0;font-size:14px}
     </div>
     <div class="chips" id="itemChips"></div>
     <div class="card"><ul class="list" id="itemList"></ul></div>
-    <div class="btnrow"><button class="btn" data-act="newItem">＋ 新增物品</button><button class="btn ghost" data-act="snaps">彙整庫存</button></div>
+    <div class="btnrow"><button class="btn" data-act="newItem">＋ 新增物品</button><button class="btn ghost" data-act="snaps">彙整庫存</button><button class="btn ghost" data-act="labels">條碼列印</button></div>
   </section>
 
   <!-- 購入 / 使用 -->
@@ -461,7 +467,7 @@ table.grid{width:auto;border-collapse:separate;border-spacing:0;font-size:14px}
       <h2>清除資料</h2>
       <button class="btn danger" id="btnWipe">清除全部資料</button>
     </div>
-    <p class="small muted" style="text-align:center"><span id="verName">家用進銷存</span> v3.6.9</p>
+    <p class="small muted" style="text-align:center"><span id="verName">家用進銷存</span> v3.7.0</p>
   </section>
 </main>
 
@@ -1251,6 +1257,7 @@ document.body.addEventListener('click', e => {
   else if (act === 'newItem') itemForm();
   else if (act === 'item') itemDetail(id);
   else if (act === 'snaps') snapList();
+  else if (act === 'labels') lblForm();
   else if (act === 'snap') snapDetail(id);
   else if (act === 'txn') txnForm(null, id);
 });
@@ -1399,7 +1406,8 @@ function itemForm(id, preset, done) {
     <label>部門 *</label><div class="chips" id="f-dept" style="flex-wrap:wrap">${DEPTS.map((d, i) => `<button class="chip ${it.dept === d ? 'on' : ''}" data-d="${d}" style="${it.dept === d ? 'background:' + DCOL[i] + ';border-color:' + DCOL[i] : ''}">${d}</button>`).join('')}</div>
     <div class="two"><div><label>分類</label><input id="f-cat" data-ime="zh" value="${esc(it.cat)}" placeholder="例：乾貨、清潔"></div>
       <div><label>單位</label><input id="f-unit" data-ime="zh" value="${esc(it.unit)}" placeholder="個、包、瓶"></div></div>
-    <label>條碼</label><div class="row"><input id="f-bar" class="grow" value="${esc(it.barcode)}" inputmode="numeric"><button class="btn ghost" id="f-scan" type="button">▦</button></div>
+    <label>條碼 (EAN-8)</label><div class="row"><input id="f-bar" class="grow" value="${esc(it.barcode)}" inputmode="numeric"><button class="btn ghost" id="f-scan" type="button">▦</button></div>
+    <div class="small muted" style="margin-top:4px">輸入 1~7 位數字自動左補 0 並加檢查碼 (例 123 → 00001236)；掃描的市售條碼 (EAN-13 等) 照原樣保存。</div>
     <label>售價 (收銀、商品型錄用；空白 = 不上架型錄)</label><input id="f-sp" type="number" inputmode="decimal" min="0" step="any" value="${it.sp || ''}">
     <label>優惠價 (依客戶類別、數量自動套用；多個符合取最低價)</label>
     <div id="f-rules"></div>
@@ -1451,11 +1459,14 @@ function itemForm(id, preset, done) {
     $$('#f-dept .chip').forEach((x, i) => { const on = x.dataset.d === dept; x.classList.toggle('on', on); x.style.background = on ? DCOL[i] : ''; x.style.borderColor = on ? DCOL[i] : ''; });
   };
   $('#f-scan').onclick = () => scan(code => { $('#f-bar').value = code; });
+  $('#f-bar').onblur = () => { const r = normBarcode($('#f-bar').value); $('#f-bar').value = r.code; if (r.err) toast(r.err, 3500); };
   $('#f-cancel').onclick = closeSheet;
   $('#f-ok').onclick = async () => {
     const name = $('#f-name').value.trim();
     if (!name) { toast('請輸入品名'); return; }
-    const bar = $('#f-bar').value.trim();
+    const nb = normBarcode($('#f-bar').value), bar = nb.code;
+    if (nb.err) { toast(nb.err, 3500); return; }
+    $('#f-bar').value = bar;
     if (bar && S.items.some(x => x.barcode === bar && x.id !== id)) { toast('這個條碼已經用在其他物品'); return; }
     const rec = Object.assign(id ? { ...it } : {}, { name, dept, cat: $('#f-cat').value.trim(), unit: $('#f-unit').value.trim(),
       barcode: bar, sp: Number($('#f-sp').value) || 0, loc: $('#f-loc').value.trim(), safe: Number($('#f-safe').value) || 0, noStock: $('#f-nostock').checked, note: $('#f-note').value.trim(), img,
@@ -1544,7 +1555,7 @@ function txnForm(type, txnId, itemId, toName) {
   const pick = it => { cur = it; $('#t-item').value = it.name; $('#t-pick').classList.remove('on'); info(); $('#t-qty').focus(); };
   const list = () => {
     const q = $('#t-item').value.trim().toLowerCase();
-    let arr = S.items.filter(it => !q || it.name.toLowerCase().includes(q) || (it.barcode || '') === q);
+    let arr = S.items.filter(it => !q || it.name.toLowerCase().includes(q) || barEq(it.barcode, q));
     if (!isIn) arr = arr.filter(it => !it.noStock);
     arr = arr.slice(0, 30);
     $('#t-pick').innerHTML = arr.map(it => `<div data-id="${it.id}">${deptTag(it.dept)} ${esc(it.name)} <span class="small muted">${it.noStock ? '' : '庫存 ' + fmtQ(stockOf(it.id).qty)}</span></div>`).join('') +
@@ -1786,7 +1797,7 @@ function posForm(preset) {
   if ($('#p-fee')) $('#p-fee').oninput = () => { P.fee = Number($('#p-fee').value) || 0; posTotal(); };
   $('#p-cinfo').onclick = e => { const c = e.target.closest('[data-c]'); if (c) { P.cust = $('#p-cust').value = custById(Number(c.dataset.c)).name; posCinfo(); posReprice(); posTotal(); } };
   $('#p-q').oninput = () => { P.q = $('#p-q').value; posGrid(); };
-  $('#p-q').onkeydown = e => { if (e.key === 'Enter') { const it = S.items.find(x => x.barcode && x.barcode === P.q.trim()); if (it) { posAdd(it.id); P.q = $('#p-q').value = ''; posGrid(); } } };
+  $('#p-q').onkeydown = e => { if (e.key === 'Enter') { const it = S.items.find(x => barEq(x.barcode, P.q)); if (it) { posAdd(it.id); P.q = $('#p-q').value = ''; posGrid(); } } };
   $('#p-dept').onclick = e => { const c = e.target.closest('.chip'); if (c) { P.dept = c.dataset.d; posGrid(); } };
   $('#p-grid').onclick = e => { const b = e.target.closest('[data-id]'); if (b) posAdd(Number(b.dataset.id)); };
   $('#p-cart').onclick = e => {
@@ -1839,7 +1850,7 @@ function posGrid() {
   const depts = DEPTS.filter(d => all.some(it => it.dept === d));
   $('#p-dept').innerHTML = depts.length > 1 ? ['', ...depts].map(d => `<button class="chip ${P.dept === d ? 'on' : ''}" data-d="${d}">${d || '全部'}</button>`).join('') : '';
   const q = P.q.trim().toLowerCase();
-  const arr = all.filter(it => (!P.dept || it.dept === P.dept) && (!q || it.name.toLowerCase().includes(q) || (it.barcode || '') === q || (it.cat || '').toLowerCase().includes(q)))
+  const arr = all.filter(it => (!P.dept || it.dept === P.dept) && (!q || it.name.toLowerCase().includes(q) || barEq(it.barcode, q) || (it.cat || '').toLowerCase().includes(q)))
     .sort((a, b) => DEPTS.indexOf(a.dept) - DEPTS.indexOf(b.dept) || a.name.localeCompare(b.name, 'zh-Hant')).slice(0, 80);
   $('#p-grid').innerHTML = arr.map(it => {
     const s = stockOf(it.id).qty, p = priceOf(it), n = P.lines.filter(l => l.id === it.id).reduce((a, l) => a + l.qty, 0);
@@ -3113,6 +3124,105 @@ function printRpt(rep) {
   setTimeout(() => window.print(), 60);
 }
 
+/* ---------- EAN-8 條碼 : 不足 7 碼左補 0 + 檢查碼 ; 條碼列印 (A4 , X*Y 格) ---------- */
+const EAN_L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+function ean8Check(d7) { let s = 0; for (let i = 0; i < 7; i++) s += Number(d7[i]) * (i % 2 === 0 ? 3 : 1); return String((10 - s % 10) % 10); }
+// 純數字 1~7 碼 → 左補 0 到 7 碼 + 檢查碼 ; 8 碼 → 驗證檢查碼 ; 其他 (市售 EAN-13、含英文) 原樣保留
+function normBarcode(v) {
+  v = String(v || '').trim();
+  if (!/^\d+$/.test(v)) return { code: v };
+  if (v.length <= 7) { const d = v.padStart(7, '0'); return { code: d + ean8Check(d) }; }
+  if (v.length === 8 && ean8Check(v.slice(0, 7)) !== v[7]) return { code: v, err: `EAN-8 檢查碼錯誤：${v.slice(0, 7)} 的檢查碼應為 ${ean8Check(v.slice(0, 7))}` };
+  return { code: v };
+}
+const isEan8 = v => /^\d{8}$/.test(v || '') && ean8Check(v.slice(0, 7)) === v[7];
+// 手打的條碼查物品 : 原樣或補成 EAN-8 都算
+const barEq = (b, q) => { q = String(q || '').trim(); return !!b && !!q && (b === q || b === normBarcode(q).code); };
+function ean8Bits(c) { return '101' + [0, 1, 2, 3].map(i => EAN_L[c[i]]).join('') + '01010' + [4, 5, 6, 7].map(i => EAN_L[c[i]].replace(/./g, b => b === '1' ? '0' : '1')).join('') + '101'; }
+function ean8Svg(c, wmm, hmm) {   // 左右各留 7 模組靜區 , 護線加長 , 數字印在下方
+  const bits = ean8Bits(c), Q = 7, W = bits.length + Q * 2, H = Math.max(20, Math.round(W * hmm / wmm));
+  const fh = Math.min(11, Math.max(6, Math.round(H * 0.22))), bh = H - fh;
+  let r = '';
+  for (let i = 0; i < bits.length; i++) if (bits[i] === '1') { const g = i < 3 || (i >= 31 && i < 36) || i >= 64; r += `<rect x="${Q + i}" y="0" width="1" height="${g ? bh + fh / 2 : bh}"/>`; }
+  const t = (s, x) => `<text x="${x}" y="${H - 1}" font-size="${fh}" text-anchor="middle" font-family="Arial,Helvetica,sans-serif">${s}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${wmm}mm" height="${hmm}mm" shape-rendering="crispEdges">${r}${t(c.slice(0, 4), Q + 17)}${t(c.slice(4), Q + 50)}</svg>`;
+}
+const LBL_DEF = { cols: 4, rows: 10, m: 10, name: true, price: true };
+function lblGeo(o) {   // 每格尺寸 (mm) , 略減 0.1mm 避免瀏覽器進位多出空白頁
+  const cw = Math.floor((210 - 2 * o.m) / o.cols * 10) / 10 - 0.1, ch = Math.floor((297 - 2 * o.m) / o.rows * 10) / 10 - 0.1;
+  const lines = (o.name ? 1 : 0) + (o.price ? 1 : 0), bw = Math.min(cw - 2, 45), bh = Math.min(ch - 2 - lines * 3.8, bw * 0.7);
+  return { cw, ch, bw: Math.round(bw * 10) / 10, bh: Math.round(bh * 10) / 10 };
+}
+function lblHtml(cells, o) {
+  const g = lblGeo(o), per = o.cols * o.rows, pages = [];
+  for (let p = 0; p < cells.length; p += per) {
+    pages.push(`<div class="lblpage" style="grid-template-columns:repeat(${o.cols},${g.cw}mm);grid-template-rows:repeat(${o.rows},${g.ch}mm)">` +
+      cells.slice(p, p + per).map(it => !it ? '<div class="lbl"></div>' : `<div class="lbl">${o.name ? `<div class="ln">${esc(it.name)}</div>` : ''}${ean8Svg(it.barcode, g.bw, g.bh)}${o.price && it.sp ? `<div class="ln lp">$${fmt(it.sp)}</div>` : ''}</div>`).join('') + '</div>');
+  }
+  return pages.join('');
+}
+function lblForm() {
+  const o = Object.assign({}, LBL_DEF, S.meta.lbl || {}), qty = {};
+  const ok = S.items.filter(it => isEan8(it.barcode)), fix = S.items.filter(it => /^\d{1,7}$/.test(String(it.barcode || '').trim()));
+  const none = S.items.length - ok.length - fix.length;
+  openSheet(`<h3>條碼列印 (EAN-8 · A4)</h3>
+    <div class="two"><div><label>每列格數 X (橫)</label><input id="l-cols" type="number" inputmode="numeric" min="1" max="10" value="${o.cols}"></div>
+      <div><label>每頁列數 Y (直)</label><input id="l-rows" type="number" inputmode="numeric" min="1" max="40" value="${o.rows}"></div></div>
+    <div class="two"><div><label>頁邊界 (mm)</label><input id="l-m" type="number" inputmode="decimal" min="0" max="30" step="0.5" value="${o.m}"></div>
+      <div><label>從第幾格開始</label><input id="l-start" type="number" inputmode="numeric" min="1" value="1"></div></div>
+    <div class="small muted" id="l-geo"></div>
+    <label class="row" style="color:var(--ink);margin-top:8px"><input id="l-name" type="checkbox" style="width:22px;min-height:22px" ${o.name ? 'checked' : ''}> 印品名</label>
+    <label class="row" style="color:var(--ink)"><input id="l-price" type="checkbox" style="width:22px;min-height:22px" ${o.price ? 'checked' : ''}> 印售價</label>
+    ${fix.length ? `<div class="card" style="margin:8px 0;padding:8px"><div class="small">有 ${fix.length} 項條碼不足 8 碼 (例：${esc(fix[0].name)} ${esc(fix[0].barcode)} → ${normBarcode(fix[0].barcode).code})，轉成 EAN-8 後才能列印。</div><button class="btn ghost" id="l-fix" type="button" style="width:100%;margin-top:6px">轉換 ${fix.length} 項為 EAN-8</button></div>` : ''}
+    <div class="row" style="margin-top:8px"><input id="l-q" data-ime="zh" type="search" class="grow" placeholder="搜尋品名或條碼"><button class="btn ghost" id="l-all" type="button">全部各 1 張</button><button class="btn ghost" id="l-clr" type="button">清除</button></div>
+    <ul class="list" id="l-list" style="max-height:38vh;overflow:auto"></ul>
+    <div class="small muted">${none > 0 ? `另有 ${none} 項沒有 EAN-8 條碼 (空白或市售 EAN-13 等)，不在清單中。` : ''}</div>
+    <div class="btnrow" style="margin-top:12px"><button class="btn ghost" id="l-cancel">取消</button><button class="btn" id="l-ok">列印</button></div>`);
+  const rd = () => {
+    o.cols = Math.min(10, Math.max(1, Math.round(Number($('#l-cols').value) || 1))); o.rows = Math.min(40, Math.max(1, Math.round(Number($('#l-rows').value) || 1)));
+    o.m = Math.min(30, Math.max(0, Number($('#l-m').value) || 0)); o.name = $('#l-name').checked; o.price = $('#l-price').checked;
+  };
+  const total = () => Object.values(qty).reduce((a, b) => a + b, 0);
+  const geo = () => { rd(); const g = lblGeo(o); $('#l-geo').textContent = `每格 ${g.cw} × ${g.ch} mm · 每頁 ${o.cols * o.rows} 張 · 已選 ${total()} 張` + (g.bh < 8 ? ' · 格子太小，條碼可能掃不到' : ''); };
+  const list = () => {
+    const q = $('#l-q').value.trim().toLowerCase();
+    const arr = ok.filter(it => !q || it.name.toLowerCase().includes(q) || barEq(it.barcode, q));
+    $('#l-list').innerHTML = arr.map(it => `<li class="row" style="gap:8px"><span class="grow">${esc(it.name)}<br><span class="small muted">${it.barcode}${it.sp ? ' · $' + fmt(it.sp) : ''}</span></span>
+      <input type="number" inputmode="numeric" min="0" data-id="${it.id}" value="${qty[it.id] || ''}" placeholder="0" style="width:64px"></li>`).join('') || '<li class="empty">沒有可列印的物品</li>';
+  };
+  geo(); list();
+  ['#l-cols', '#l-rows', '#l-m', '#l-name', '#l-price'].forEach(s => { $(s).oninput = geo; $(s).onchange = geo; });
+  $('#l-q').oninput = list;
+  $('#l-list').oninput = e => { const id = e.target.dataset.id; if (!id) return; const n = Math.max(0, Math.round(Number(e.target.value) || 0)); if (n) qty[id] = n; else delete qty[id]; geo(); };
+  $('#l-all').onclick = () => { ok.forEach(it => { qty[it.id] = qty[it.id] || 1; }); list(); geo(); };
+  $('#l-clr').onclick = () => { Object.keys(qty).forEach(k => delete qty[k]); list(); geo(); };
+  if (fix.length) $('#l-fix').onclick = async () => {
+    const used = new Set(S.items.map(x => x.barcode)), clash = [];
+    for (const it of fix) {
+      const c = normBarcode(it.barcode).code;
+      if (used.has(c)) { clash.push(it.name); continue; }
+      used.delete(it.barcode); used.add(c); it.barcode = c; await DB.put('items', it);
+    }
+    toast(clash.length ? `已轉換，${clash.length} 項因條碼重複未轉：${clash.slice(0, 3).join('、')}` : `已轉換 ${fix.length} 項`, 3500);
+    render(); lblForm();
+  };
+  $('#l-cancel').onclick = closeSheet;
+  $('#l-ok').onclick = async () => {
+    rd(); const n = total(); if (!n) { toast('請輸入要列印的張數'); return; }
+    if (typeof window.print !== 'function') { toast('這個瀏覽器不能列印'); return; }
+    const start = Math.max(1, Math.round(Number($('#l-start').value) || 1)), cells = Array(start - 1).fill(null);
+    ok.forEach(it => { for (let k = 0; k < (qty[it.id] || 0); k++) cells.push(it); });
+    await setMeta('lbl', { cols: o.cols, rows: o.rows, m: o.m, name: o.name, price: o.price });
+    let pa = $('#printArea'); if (!pa) { pa = document.createElement('div'); pa.id = 'printArea'; document.body.appendChild(pa); }
+    pa.innerHTML = lblHtml(cells, o);
+    $('#printPage').textContent = `@page{size:A4 portrait;margin:${o.m}mm}`;
+    const t0 = document.title; document.title = '條碼標籤_' + today();
+    const back = () => { document.title = t0; window.removeEventListener('afterprint', back); };
+    window.addEventListener('afterprint', back);
+    closeSheet(); setTimeout(() => window.print(), 60);
+  };
+}
+
 /* ---------- 自己組 .docx / zip (不壓縮) ---------- */
 const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function crc32(u) { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC_T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
@@ -3182,7 +3292,7 @@ async function importItems(file) {
   for (const r of aoa.slice(hi + 1)) {
     const g = k => col[k] == null ? '' : String(r[col[k]] ?? '').trim();
     const name = g('name'); if (!name) continue;
-    const bar = g('barcode'), v = { name };
+    const bar = normBarcode(g('barcode')).code, v = { name };
     const dept = g('dept'); if (dept) v.dept = DEPTS.includes(dept) ? dept : '其他';
     for (const k of ['cat', 'unit', 'loc', 'note']) if (g(k)) v[k] = g(k);
     for (const k of ['sp', 'safe']) { const s = g(k).replace(/[,$\s]/g, ''); if (s !== '' && !isNaN(+s)) v[k] = +s; }
